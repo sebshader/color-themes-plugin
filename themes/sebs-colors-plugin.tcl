@@ -12,6 +12,8 @@
 # obj_box_fill - " " object box
 # signal_cord - signal cord and outline of signal inlets
 # msg_cord - message cord and outline of message inlets
+# cord_dimmed - color of the other cords while connecting (if the
+#                "Highlight active cord while connecting" preference is on)
 # msg_iolet - message inlet/outlet fill
 # signal_iolet - signal inlet/outlet fill
 # graph_outline - outline of arrays and GOP patches in the parent patch
@@ -53,6 +55,7 @@ array set ::pd_colors {
     obj_box_fill "#0B8100"
     signal_cord "blue"
     msg_cord "black"
+    cord_dimmed "dark green"
     msg_iolet "white"
     signal_iolet "blue"
     graph_outline "blue"

@@ -19,39 +19,82 @@ proc ::color-themes::trimsubstringright {str substr} {
     }
 }
 
+# Roles that newer pd-next versions get a color for from Pd itself (following
+# Pd's "colors" message).  For these, ::pd_colors is only an override: if a
+# role is not in the array, Pd's color is used.  Older versions need all of
+# them set.  These are the defaults for those older versions (and for the
+# theme previews):
+array set ::color-themes::pd_provided {
+    selected "#00f"
+    selection_rectangle "#000"
+    msg_iolet "#000"
+    msg_iolet_border "#000"
+    signal_iolet "#000"
+    signal_iolet_border "#000"
+    obj_box_outline "#000"
+    obj_box_text "#000"
+    msg_box_outline "#000"
+    msg_box_text "#000"
+    atom_box_outline "#000"
+    atom_box_focus_outline "#000"
+    atom_box_text "#000"
+    atom_box_label "#000"
+    msg_cord "#000"
+    signal_cord "#000"
+    obj_box_outline_broken "#000"
+    canvas_fill "#FFFFFF"
+    canvas_text_cursor ""
+    comment "#000"
+    graph_outline "#000"
+    graph_text "#000"
+    graph_open "#c0c0c0"
+    array_name "#000"
+    array_values "#000"
+    gop_box "#FF8080"
+}
+
+# true if ::pdtk_canvas::get_color takes a default color sent by Pd
+proc ::color-themes::pd_sends_colors {} {
+    return [expr {[llength [info args ::pdtk_canvas::get_color]] > 2}]
+}
+
+# color of a role: the one in ::pd_colors, else the default (used for previews)
+proc ::color-themes::color {role} {
+    if {[info exists ::pd_colors($role)]} {
+        return $::pd_colors($role)
+    }
+    if {[info exists ::color-themes::pd_provided($role)]} {
+        return [set ::color-themes::pd_provided($role)]
+    }
+    return ""
+}
+
+# like ::pdtk_canvas::get_color, with the color Pd uses for the window as the
+# default (if this version of Pd sends one)
+proc ::color-themes::get_color {role wind default} {
+    if {[::color-themes::pd_sends_colors]} {
+        return [::pdtk_canvas::get_color $role $wind $default]
+    }
+    return [::pdtk_canvas::get_color $role $wind]
+}
+
+# the color Pd uses for the patch window, "foreground" or "background"
+proc ::color-themes::pd_color {wind type} {
+    if {[llength [info commands ::pdtk_canvas::getcolor]] &&
+        ![catch {::pdtk_canvas::getcolor ${wind}.c $type} col]} {
+        return $col
+    }
+    return ""
+}
+
 proc ::color-themes::reset_defaults {} {
+    # roles that Pd doesn't have colors for
     array set ::pd_colors {
-        selected "#00f"
-        selection_rectangle "#000"
         txt_highlight ""
         txt_highlight_front ""
-        msg_iolet "#000"
-        msg_iolet_border "#000"
-        signal_iolet "#000"
-        signal_iolet_border "#000"
-        obj_box_outline "#000"
         obj_box_fill ""
-        obj_box_text "#000"
-        msg_box_outline "#000"
         msg_box_fill ""
-        msg_box_text "#000"
-        atom_box_outline "#000"
-        atom_box_focus_outline "#000"
         atom_box_fill ""
-        atom_box_text "#000"
-        atom_box_label "#000"
-        msg_cord "#000"
-        signal_cord "#000"
-        obj_box_outline_broken "#000"
-        canvas_fill "#FFFFFF"
-        canvas_text_cursor ""
-        comment "#000"
-        graph_outline "#000"
-        graph_text "#000"
-        graph_open "#c0c0c0"
-        array_name "#000"
-        array_values "#000"
-        gop_box "#FF8080"
         text_window_fill "#FFFFFF"
         text_window_text "#000"
         text_window_hl_text ""
@@ -68,6 +111,16 @@ proc ::color-themes::reset_defaults {} {
         helpbrowser_text ""
         helpbrowser_highlight ""
         helpbrowser_hl_text ""
+    }
+    # not set by default (the cords blend into the background)
+    array unset ::pd_colors cord_dimmed
+    if {[::color-themes::pd_sends_colors]} {
+        # let Pd's colors show through unless the theme sets them
+        foreach role [array names ::color-themes::pd_provided] {
+            array unset ::pd_colors $role
+        }
+    } else {
+        array set ::pd_colors [array get ::color-themes::pd_provided]
     }
 }
 
@@ -97,16 +150,25 @@ proc ::color-themes::set_theme {name} {
                 set tmpcol [lindex [${wind}.c configure -selectbackground] 3]
             }
             ${wind}.c configure -selectbackground $tmpcol
-            set tmpcol [::pdtk_canvas::get_color canvas_fill $wind]
+            # the colors Pd uses for the window (from its "colors" message)
+            # are the defaults here; never fall back to Tk's own defaults
+            # (e.g. a color name like "Black" for the cursor)
+            set tmpcol [::color-themes::get_color canvas_fill $wind \
+                [::color-themes::pd_color $wind background]]
             if {$tmpcol eq ""} {
-                set tmpcol [lindex [${wind}.c configure -background] 3]
+                set tmpcol [::color-themes::pd_color $wind background]
             }
-            ${wind}.c configure -background $tmpcol
-            set tmpcol [::pdtk_canvas::get_color canvas_text_cursor $wind]
+            if {$tmpcol ne ""} {
+                ${wind}.c configure -background $tmpcol
+            }
+            set tmpcol [::color-themes::get_color canvas_text_cursor $wind \
+                [::color-themes::pd_color $wind foreground]]
             if {$tmpcol eq ""} {
-                set tmpcol [lindex [${wind}.c configure -insertbackground] 3]
+                set tmpcol [::color-themes::pd_color $wind foreground]
             }
-            ${wind}.c configure -insertbackground $tmpcol
+            if {$tmpcol ne ""} {
+                ${wind}.c configure -insertbackground $tmpcol
+            }
             set tmpcol [::pdtk_canvas::get_color txt_highlight_front $wind]
             if {$tmpcol eq ""} {
                 set tmpcol [lindex [${wind}.c configure -selectforeground] 3]
@@ -218,8 +280,32 @@ proc ::color-themes::click {box} {
         green -width 7
 }
 
-proc ::color-themes::scroll {box coord units boxincr} {
+# Tk 9 reports 120 for a notch of the mouse wheel on every platform (Tk 8.6
+# on macOS and X11 reported small numbers), and the trackpad doesn't send
+# <MouseWheel> events anymore but <TouchpadScroll>.  Everything here scrolls
+# in pixels with Tk 9: a notch of the wheel is 40 pixels.
+proc ::color-themes::wheel_units {delta} {
+    if {$::tcl_version >= 9} {
+        return [expr {int(round($delta / 3.0))}]
+    }
+    return $delta
+}
+
+# <TouchpadScroll>: smooth scrolling, deltas in pixels.  box is the theme box
+# the pointer is over, or "" for the list itself
+proc ::color-themes::touchpad {box coord delta boxincr} {
+    lassign [tk::PreciseScrollDeltas $delta] deltaX deltaY
+    if {$deltaY == 0} {return}
+    if {$box eq ""} {
+        ::color-themes::mainscroll $coord $deltaY $boxincr 1
+    } else {
+        ::color-themes::scroll $box $coord $deltaY $boxincr 1
+    }
+}
+
+proc ::color-themes::scroll {box coord units boxincr {pixels 0}} {
     variable num_themes
+    if {!$pixels} {set units [::color-themes::wheel_units $units]}
     # not sure of a better way to simulate hovering..
     #::pdwindow::post "box: $box coord: $coord units: $units boxincr: $boxincr\n"
     set ocanvy [.colortheme_dialog.theme_list.c canvasy 0]
@@ -229,8 +315,9 @@ proc ::color-themes::scroll {box coord units boxincr} {
         $num_themes-1))]
 }
 
-proc ::color-themes::mainscroll {coord units boxincr} {
+proc ::color-themes::mainscroll {coord units boxincr {pixels 0}} {
     variable num_themes
+    if {!$pixels} {set units [::color-themes::wheel_units $units]}
     #::pdwindow::post "coord: $coord units: $units boxincr: $boxincr\n"
     set coord [.colortheme_dialog.theme_list.c canvasy $coord]
     set ocanvy [.colortheme_dialog.theme_list.c canvasy 0]
@@ -334,13 +421,18 @@ proc ::color-themes::opendialog {} {
             .colortheme_dialog.theme_list.c.f$counter -anchor nw -width \
             400 -height $boxheight
         canvas .colortheme_dialog.theme_list.c.f$counter.c -width 400 -height \
-            $boxheight -background $::pd_colors(canvas_fill) \
+            $boxheight -background [::color-themes::color canvas_fill] \
             -highlightthickness 0
         grid .colortheme_dialog.theme_list.c.f$counter.c
         bind .colortheme_dialog.theme_list.c.f$counter.c <MouseWheel> \
             [list {::color-themes::scroll} $counter %y %D $boxincr]
+        catch {
+            # Tk 9 only
+            bind .colortheme_dialog.theme_list.c.f$counter.c <TouchpadScroll> \
+                [list {::color-themes::touchpad} $counter %y %D $boxincr]
+        }
 
-        if {$::windowingsystem eq "win32"} {
+        if {$::windowingsystem eq "win32" || $::tcl_version >= 9} {
             .colortheme_dialog.theme_list.c.f$counter.c configure \
                 -yscrollincrement 1
         }
@@ -371,28 +463,28 @@ proc ::color-themes::opendialog {} {
         set twidth [expr {$mwidth * 13 + 4}]
         .colortheme_dialog.theme_list.c.f$counter.c create rectangle 5 \
             [expr {$mheight + 4}] [expr {$twidth + 5}] \
-            [expr {$mheight*2 + 4}] -fill $::pd_colors(obj_box_fill) \
-            -outline $::pd_colors(obj_box_outline)
+            [expr {$mheight*2 + 4}] -fill [::color-themes::color obj_box_fill] \
+            -outline [::color-themes::color obj_box_outline]
         .colortheme_dialog.theme_list.c.f$counter.c create text 7 \
             [expr {$mheight + 7}] -text signal_object -anchor nw \
-            -font $fontinfo -fill $::pd_colors(obj_box_text)
+            -font $fontinfo -fill [::color-themes::color obj_box_text]
         # signal outlet + cable
         .colortheme_dialog.theme_list.c.f$counter.c create rectangle 5 \
         [expr {$mheight*2 + 1}] 16 [expr {$mheight*2 + 4}] \
-            -fill $::pd_colors(signal_iolet) -outline \
-            $::pd_colors(signal_iolet_border)
+            -fill [::color-themes::color signal_iolet] -outline \
+            [::color-themes::color signal_iolet_border]
         .colortheme_dialog.theme_list.c.f$counter.c create line 11 \
             [expr {$mheight*2 + 4}] 11 $boxheight \
-            -fill $::pd_colors(signal_cord) -width 3
+            -fill [::color-themes::color signal_cord] -width 3
         # broken object
         .colortheme_dialog.theme_list.c.f$counter.c create rectangle \
             [expr {$twidth + 15}] \
             [expr {$mheight + 5}] [expr {$twidth*2 + 15}] \
-            [expr {$mheight*2 + 5}] -fill $::pd_colors(obj_box_fill) \
-            -outline $::pd_colors(obj_box_outline_broken) -dash -
+            [expr {$mheight*2 + 5}] -fill [::color-themes::color obj_box_fill] \
+            -outline [::color-themes::color obj_box_outline_broken] -dash -
         .colortheme_dialog.theme_list.c.f$counter.c create text [expr {$twidth + 17}] \
             [expr {$mheight + 8}] -text broken_object -anchor nw \
-            -font $fontinfo -fill $::pd_colors(obj_box_text)
+            -font $fontinfo -fill [::color-themes::color obj_box_text]
         # message box
         set twidth [expr {$mwidth * 11 + 4}]
         set tempy [expr {$mheight*2 + 8}]
@@ -402,23 +494,23 @@ proc ::color-themes::opendialog {} {
             $tempx [expr {$tempy + $corner}] $tempx \
             [expr {$tempy + $mheight - $corner}] \
             [expr {$tempx + $corner}] [expr {$tempy + $mheight}] \
-            20 [expr {$tempy + $mheight}] -fill $::pd_colors(msg_box_fill) \
-            -outline $::pd_colors(msg_box_outline)
+            20 [expr {$tempy + $mheight}] -fill [::color-themes::color msg_box_fill] \
+            -outline [::color-themes::color msg_box_outline]
         .colortheme_dialog.theme_list.c.f$counter.c create text 22 \
             [expr {$mheight*2 + 11}] -text message_box -anchor nw \
-            -font $fontinfo -fill $::pd_colors(msg_box_text)
+            -font $fontinfo -fill [::color-themes::color msg_box_text]
          # message outlet + cable
          set tempy [expr {$tempy + $mheight}]
         .colortheme_dialog.theme_list.c.f$counter.c create rectangle 20 \
-            [expr {$tempy - 3}] 31 $tempy -fill $::pd_colors(msg_iolet) \
-            -outline $::pd_colors(msg_iolet_border)
+            [expr {$tempy - 3}] 31 $tempy -fill [::color-themes::color msg_iolet] \
+            -outline [::color-themes::color msg_iolet_border]
         .colortheme_dialog.theme_list.c.f$counter.c create line 26 \
             $tempy 26 [expr {$boxheight + $height}] -fill \
-            $::pd_colors(msg_cord) -width 2
+            [::color-themes::color msg_cord] -width 2
         # atom box
         .colortheme_dialog.theme_list.c.f$counter.c create text \
             [expr {$tempx + 15}] [expr {$mheight*2 + 14}] -text label \
-            -anchor nw -font $fontinfo -fill $::pd_colors(atom_box_label)
+            -anchor nw -font $fontinfo -fill [::color-themes::color atom_box_label]
         set twidth [expr {$mwidth * 5 + 4}]
         set tempx [expr {$tempx + $twidth + 14}]
         set tempy [expr {$mheight*2 + 12}]
@@ -427,78 +519,78 @@ proc ::color-themes::opendialog {} {
             [expr {$tempx + $twidth}] [expr {$tempy + $corner}] \
             [expr {$tempx + $twidth}] [expr {$tempy + $mheight}] \
             $tempx [expr {$tempy + $mheight}] -fill \
-            $::pd_colors(atom_box_fill) -outline $::pd_colors(atom_box_outline)
+            [::color-themes::color atom_box_fill] -outline [::color-themes::color atom_box_outline]
         .colortheme_dialog.theme_list.c.f$counter.c create text \
             [expr {$tempx + 2}] [expr {$tempy + 3}] -text gatom -anchor nw \
-            -font $fontinfo -fill $::pd_colors(atom_box_text)
+            -font $fontinfo -fill [::color-themes::color atom_box_text]
         incr tempx [expr {$twidth + 15}]
         set twidth [expr {$mwidth * 8 + 4}]
         # selected box/text
         .colortheme_dialog.theme_list.c.f$counter.c create rectangle \
             $tempx $tempy [expr {$tempx + $twidth}] \
-            [expr {$tempy + $mheight}] -fill $::pd_colors(obj_box_fill) \
-            -outline $::pd_colors(selected)
+            [expr {$tempy + $mheight}] -fill [::color-themes::color obj_box_fill] \
+            -outline [::color-themes::color selected]
         # can't figure out how to do text_highlight after all
         .colortheme_dialog.theme_list.c.f$counter.c create text \
             [expr {$tempx + 2}] [expr {$tempy + 3}] -text selected -anchor nw \
-            -font $fontinfo -fill $::pd_colors(selected)
+            -font $fontinfo -fill [::color-themes::color selected]
         # selection "lasso"
         .colortheme_dialog.theme_list.c.f$counter.c create rectangle \
             [expr {$tempx + 6}] [expr {$tempy - 7}] \
             [expr {$tempx + $twidth*0.98}] [expr {$tempy + $mheight*0.4}] \
-            -outline $::pd_colors(selection_rectangle)
+            -outline [::color-themes::color selection_rectangle]
         # comment
         .colortheme_dialog.theme_list.c.f$counter.c create text \
             [expr {$mwidth * 26 + 31}] [expr {$mheight + 8}] -text comment \
-            -anchor nw -font $fontinfo -fill $::pd_colors(comment)
+            -anchor nw -font $fontinfo -fill [::color-themes::color comment]
         # array
         incr tempx [expr {$twidth + 6}]
         set tempy [expr {$mheight*3 + 12}]
         set twidth [expr {$mwidth * 5 + 4}]
         .colortheme_dialog.theme_list.c.f$counter.c create text \
             $tempx 9 -text array \
-            -anchor nw -font $fontinfo -fill $::pd_colors(array_name)
+            -anchor nw -font $fontinfo -fill [::color-themes::color array_name]
         .colortheme_dialog.theme_list.c.f$counter.c create rectangle \
             $tempx [expr {$mheight + 5}] [expr {$tempx + $twidth}] \
-            $tempy -outline $::pd_colors(graph_outline)
+            $tempy -outline [::color-themes::color graph_outline]
         set tempy [expr {2*$mheight + 9}]
         .colortheme_dialog.theme_list.c.f$counter.c create line \
             $tempx $tempy [expr {$tempx + $twidth}] \
-            $tempy -fill $::pd_colors(array_values) -width 2
+            $tempy -fill [::color-themes::color array_values] -width 2
         # pd window/console
         incr tempx [expr {$twidth + 5}]
         .colortheme_dialog.theme_list.c.f$counter.c create rectangle \
             $tempx 0 [expr {$tempx + $twidth}] \
-            $boxheight -fill $::pd_colors(pdwindow_fill)
+            $boxheight -fill [::color-themes::color pdwindow_fill]
         .colortheme_dialog.theme_list.c.f$counter.c create text \
             [expr {$tempx + 2}] 3 -text debug \
-            -anchor nw -font $fontinfo -fill $::pd_colors(pdwindow_debug_text)
+            -anchor nw -font $fontinfo -fill [::color-themes::color pdwindow_debug_text]
         set tempy [expr {$mheight - 1}]
         .colortheme_dialog.theme_list.c.f$counter.c create text \
             [expr {$tempx + 2}] $tempy -text post \
-            -anchor nw -font $fontinfo -fill $::pd_colors(pdwindow_post_text)
+            -anchor nw -font $fontinfo -fill [::color-themes::color pdwindow_post_text]
         incr tempy [expr {$mheight - 4}]
         .colortheme_dialog.theme_list.c.f$counter.c create text \
             [expr {$tempx + 2}] $tempy -text error \
-            -anchor nw -font $fontinfo -fill $::pd_colors(pdwindow_error_text)
+            -anchor nw -font $fontinfo -fill [::color-themes::color pdwindow_error_text]
         incr tempy [expr {$mheight - 4}]
         .colortheme_dialog.theme_list.c.f$counter.c create rectangle \
             [expr {$tempx + 1}] $tempy [expr {$tempx + $twidth - 1}] \
             [expr {$tempy + $mheight - 4}] -fill \
-            $::pd_colors(pdwindow_fatal_highlight) -outline \
-            $::pd_colors(pdwindow_fatal_highlight)
+            [::color-themes::color pdwindow_fatal_highlight] -outline \
+            [::color-themes::color pdwindow_fatal_highlight]
         .colortheme_dialog.theme_list.c.f$counter.c create text \
             [expr {$tempx + 2}] $tempy -text fatal \
-            -anchor nw -font $fontinfo -fill $::pd_colors(pdwindow_fatal_text)
+            -anchor nw -font $fontinfo -fill [::color-themes::color pdwindow_fatal_text]
         # go back and make GOP
         set tempx [expr {$mwidth * 26 + 44}]
         set tempy [expr {4+$mheight}]
         .colortheme_dialog.theme_list.c.f$counter.c create rectangle \
             $tempx 4 [expr {$tempx + $twidth}] \
-            $tempy -outline $::pd_colors(graph_outline)
+            $tempy -outline [::color-themes::color graph_outline]
         .colortheme_dialog.theme_list.c.f$counter.c create text \
             [expr {$tempx + 2}] 7 -text GOP \
-            -anchor nw -font $fontinfo -fill $::pd_colors(graph_text)
+            -anchor nw -font $fontinfo -fill [::color-themes::color graph_text]
         incr height $boxincr
         incr counter
 
@@ -534,7 +626,12 @@ proc ::color-themes::opendialog {} {
     }
     bind .colortheme_dialog.theme_list.c <MouseWheel> \
         [list {::color-themes::mainscroll} %y %D $boxincr]
-    if {$::windowingsystem eq "win32"} {
+    catch {
+        # Tk 9 only
+        bind .colortheme_dialog.theme_list.c <TouchpadScroll> \
+            [list {::color-themes::touchpad} {} %y %D $boxincr]
+    }
+    if {$::windowingsystem eq "win32" || $::tcl_version >= 9} {
         .colortheme_dialog.theme_list.c configure -yscrollincrement 1
     }
     if {$::windowingsystem eq "x11"} {
@@ -566,6 +663,7 @@ proc ::color-themes::opendialog {} {
         }
         set {::color-themes::hover_theme} ""
     }
+    array unset ::pd_colors
     array set ::pd_colors [array get temp_theme]
 }
 
@@ -598,7 +696,11 @@ if {![array exists ::pd_colors]} {
     ::pdwindow::post "color-themes: no ::pd_colors array: skipping\n"
     # return not working here
 } else {
-    if {$::windowingsystem eq "aqua"} {
+    # Pd 0.57+ has a single preferences menu shared by all platforms,
+    # older versions have one per menubar
+    if {[winfo exists .preferences]} {
+        ::color-themes::init .preferences
+    } elseif {$::windowingsystem eq "aqua"} {
         ::color-themes::init .menubar.apple.preferences
     } else {
         ::color-themes::init .menubar.file.preferences
