@@ -5,6 +5,7 @@ namespace eval color-themes {
     variable hover_theme
     variable selected_theme
     variable num_themes
+    variable pd_sends_colors
     variable canvas_height
 }
 
@@ -54,9 +55,9 @@ array set ::color-themes::pd_provided {
 }
 
 # true if ::pdtk_canvas::get_color takes a default color sent by Pd
-proc ::color-themes::pd_sends_colors {} {
-    return [expr {[llength [info args ::pdtk_canvas::get_color]] > 2}]
-}
+# (checked once, when the plugin loads)
+set ::color-themes::pd_sends_colors \
+    [expr {[llength [info args ::pdtk_canvas::get_color]] > 2}]
 
 # color of a role: the one in ::pd_colors, else the default (used for previews)
 proc ::color-themes::color {role} {
@@ -72,7 +73,7 @@ proc ::color-themes::color {role} {
 # like ::pdtk_canvas::get_color, with the color Pd uses for the window as the
 # default (if this version of Pd sends one)
 proc ::color-themes::get_color {role wind default} {
-    if {[::color-themes::pd_sends_colors]} {
+    if {${::color-themes::pd_sends_colors}} {
         return [::pdtk_canvas::get_color $role $wind $default]
     }
     return [::pdtk_canvas::get_color $role $wind]
@@ -88,6 +89,8 @@ proc ::color-themes::pd_color {wind type} {
 }
 
 proc ::color-themes::reset_defaults {} {
+    # cord_dimmed isn't set by default: Pd calculates it from the canvas colors
+    array unset ::pd_colors cord_dimmed
     # roles that Pd doesn't have colors for
     array set ::pd_colors {
         txt_highlight ""
@@ -112,9 +115,7 @@ proc ::color-themes::reset_defaults {} {
         helpbrowser_highlight ""
         helpbrowser_hl_text ""
     }
-    # not set by default (the cords blend into the background)
-    array unset ::pd_colors cord_dimmed
-    if {[::color-themes::pd_sends_colors]} {
+    if {${::color-themes::pd_sends_colors}} {
         # let Pd's colors show through unless the theme sets them
         foreach role [array names ::color-themes::pd_provided] {
             array unset ::pd_colors $role
